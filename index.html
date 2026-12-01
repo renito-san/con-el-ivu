@@ -85,7 +85,15 @@
         display:flex; align-items:center;
       }
       .field-box:focus-visible{outline:2px solid var(--orange); outline-offset:1px;}
-      .field-box.selected{outline:2px solid var(--orange); outline-offset:1px;}
+      .field-box.selected{outline:3px solid var(--orange); outline-offset:1px; background:#4a3503;}
+      .amount{white-space:nowrap;}
+      body.kb-field .amount, body.kb-edit .amount{opacity:.45;}
+      body.kb-field .amount{opacity:.45;}
+      .modebar{display:none; margin-top:14px; align-items:center; gap:10px; background:#4a3503; border:2px solid var(--orange); border-radius:999px; padding:8px 8px 8px 16px;}
+      .modebar.show{display:flex;}
+      .modebar .mode-text{flex:1; font-weight:700; font-size:.95rem; color:#fff;}
+      .modebar .mode-done{border:0; border-radius:999px; background:var(--orange); color:#fff; font-weight:700; font-size:.95rem; padding:10px 16px; min-height:44px; white-space:nowrap;}
+      .modebar .mode-done:active{filter:brightness(1.3);}
       .input-wrap .suffix{padding:0 18px 0 2px; color:var(--ink-faint); font-weight:600; font-size:1rem;}
 
       /* ---------- Descuento y Tip, lado a lado ---------- */
@@ -158,6 +166,11 @@
         </div>
       </section>
 
+      <div class="modebar" id="modeBar" role="status">
+        <span class="mode-text" id="modeText"></span>
+        <button type="button" class="mode-done" id="modeDone">✓ Listo</button>
+      </div>
+
       <section class="keypad-section" aria-label="Teclado">
         <div class="keypad" id="keypad">
           <button type="button" class="key util" data-action="clear" aria-label="Borrar todo">AC</button>
@@ -224,6 +237,9 @@
         var peopleValue = document.getElementById("peopleValue");
         var displaySection = document.getElementById("displaySection");
         var liveEl = document.getElementById("liveRegion");
+        var modeBar = document.getElementById("modeBar");
+        var modeText = document.getElementById("modeText");
+        var modeDone = document.getElementById("modeDone");
 
         var OP_SYMBOL = { "+": "+", "-": "−", "*": "×", "/": "÷" };
         var moneyFmt = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -247,7 +263,7 @@
           if (parts[0] === "") parts[0] = "0";
           return (neg ? "−" : "") + parts.join(".");
         }
-        function round2(n){ return Math.round((n + Number.EPSILON) * 100) / 100; }
+        function round2(n){ var c = n * 100; return Math.round(c + (c >= 0 ? 1e-3 : -1e-3)) / 100; }
 
         // ---------- In-place editing of the entry ----------
         function minCaret(){ return displayStr.charAt(0) === "-" ? 1 : 0; }
@@ -382,6 +398,7 @@
         }
         function setActiveField(name){
           restoreBlankFields();
+          if (name === null) fieldFresh = false;
           activeField = name;
           discBox.classList.toggle("selected", name === "disc");
           tipBox.classList.toggle("selected", name === "tip");
@@ -596,6 +613,22 @@
           noteEl.textContent = notes.join(" · ");
 
           liveEl.textContent = b.incl ? "Base: " + fmtMoney(b.subtotal) : (ivuOn ? "Total: " : "Cantidad: ") + fmtMoney(b.total);
+          // Mode bar: make it unmistakable where the keypad is writing.
+          var FIELD_NAMES = { disc: "Descuento", tip: "Tip", people: "Personas" };
+          if (activeField){
+            modeText.textContent = "Teclado en: " + FIELD_NAMES[activeField];
+            modeBar.classList.add("show");
+          } else if (editing){
+            modeText.textContent = "Editando la cantidad";
+            modeBar.classList.add("show");
+          } else {
+            modeBar.classList.remove("show");
+          }
+          document.body.classList.toggle("kb-field", !!activeField);
+          document.body.classList.toggle("kb-edit", !!editing && !activeField);
+          // Keep the big number on one line: shrink it when it gets long.
+          var dispLen = amountEl.textContent.length;
+          amountEl.style.fontSize = dispLen > 14 ? "2rem" : dispLen > 11 ? "2.7rem" : "";
           syncFields();
           return b;
         }
@@ -673,6 +706,7 @@
           setActiveField(null);
           if (ivuIncl){ ivuIncl = false; updateIvuButton(); }
           displayStr = "0"; acc = null; pendingOp = null; waiting = false; lastExpr = "";
+          discStr = "0"; tipStr = "0"; peopleStr = "1"; fieldFresh = false;
           render();
         }
         function backspace(){
@@ -742,14 +776,14 @@
         // ---------- Tap on the big number: edit the entry in place ----------
         // A short tap (barely any movement) positions the caret; a swipe still
         // deletes a digit via the handlers above; a long press (~500 ms)
-        // pastes from the clipboard instead. The three never conflict.
+        // pastes from the clipboard instead (900 ms: a slow tap never pastes).
         var pDown = null, pasteTimer = null, pasteFired = false;
         amountEl.addEventListener("pointerdown", function(e){
           setActiveField(null); // touching the big number leaves field selection
           pDown = { x: e.clientX, y: e.clientY };
           pasteFired = false;
           if (pasteTimer) clearTimeout(pasteTimer);
-          pasteTimer = setTimeout(function(){ pasteFired = true; doPaste(); }, 500);
+          pasteTimer = setTimeout(function(){ pasteFired = true; doPaste(); }, 900);
         });
         amountEl.addEventListener("pointercancel", function(){
           pDown = null;
@@ -844,7 +878,7 @@
           render();
         });
 
-        // ---------- Long press (~600 ms) on 11.5%: "IVU incluido" mode ----------
+        // ---------- Long press (~900 ms) on 11.5%: "IVU incluido" mode ----------
         var ivuLongTimer = null, ivuLongFired = false;
         function toggleInclMode(){
           editing = false;
@@ -857,7 +891,7 @@
         ivuToggle.addEventListener("pointerdown", function(){
           ivuLongFired = false;
           if (ivuLongTimer) clearTimeout(ivuLongTimer);
-          ivuLongTimer = setTimeout(function(){ ivuLongFired = true; toggleInclMode(); }, 600);
+          ivuLongTimer = setTimeout(function(){ ivuLongFired = true; toggleInclMode(); }, 900);
         });
         function cancelIvuLong(){ if (ivuLongTimer){ clearTimeout(ivuLongTimer); ivuLongTimer = null; } }
         ivuToggle.addEventListener("pointerup", cancelIvuLong);
@@ -887,6 +921,11 @@
             selectField(name);
           }
         }
+        modeDone.addEventListener("click", function(){
+          editing = false;
+          setActiveField(null);
+          render();
+        });
         discBox.addEventListener("click", function(e){ tapField("disc", e.clientX, e.clientY); });
         tipBox.addEventListener("click", function(e){ tapField("tip", e.clientX, e.clientY); });
         peopleBox.addEventListener("click", function(e){ tapField("people", e.clientX, e.clientY); });
